@@ -8,6 +8,10 @@
  * Usage (run from the repository root):
  *   node scripts/publish-github-release.mjs v1.2.3            # publish
  *   node scripts/publish-github-release.mjs v1.2.3 --dry-run  # show payload only
+ *   node scripts/publish-github-release.mjs v1.2.3 --title "修复说明标题"
+ *
+ * Without --title the release is named after the tag. The body is always taken
+ * from the CHANGELOG section, so it can never drift from the repository.
  *
  * The repository owner/name are derived from `git remote get-url origin`, so
  * this works from a fork without editing the script.
@@ -22,7 +26,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const tag = process.argv[2];
 const dryRun = process.argv.includes('--dry-run');
 if (tag === undefined) {
-  console.error('usage: node scripts/publish-github-release.mjs <tag> [--dry-run]');
+  console.error('usage: node scripts/publish-github-release.mjs <tag> [--dry-run] [--title <text>]');
+  process.exit(2);
+}
+const titleIndex = process.argv.indexOf('--title');
+const customTitle = titleIndex >= 0 ? process.argv[titleIndex + 1] : undefined;
+if (titleIndex >= 0 && (customTitle === undefined || customTitle.startsWith('--'))) {
+  console.error('--title 需要一段标题文本');
   process.exit(2);
 }
 
@@ -95,7 +105,7 @@ const body = [
 
 const payload = {
   tag_name: tag,
-  name: `${tag} — 离线可用 + 双宿主支持`,
+  name: customTitle ?? tag,
   body,
   draft: false,
   prerelease: false,
