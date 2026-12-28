@@ -25,8 +25,10 @@ DeepSeek Harness（dsh）聊天界面插件：自动把聊天里的 **Mermaid �
 
 | 宿主 | 版本（实测通过） | profile 名 |
 |---|---|---|
-| 命令行 `dsh web` | `0.1.5-rc.1` | `web` |
-| **官方桌面端（最新版）** | **`0.2.0-rc.2`** | `desktop` |
+| 命令行 `dsh web` | `0.4.0-rc.1` | `web` |
+| **官方桌面端（最新版）** | **`0.4.0-rc.1`**（应用 0.4.0.0） | `desktop` |
+
+> 1.3.1 在 `0.4.0-rc.1` 上实测通过；`0.1.5-rc.1` / `0.2.0-rc.2` 在 1.3.0 时通过、1.3.1 未复测。
 
 > 两端是**两份独立的安装记录**（读不同的 profile），所以要让两边都生效就得装两次——代码只有一份。
 > ⚠️ 改源码后的生效方式**两端不同**：桌面端是链接到源码，重启即生效；网页端是拷贝，
@@ -34,7 +36,7 @@ DeepSeek Harness（dsh）聊天界面插件：自动把聊天里的 **Mermaid �
 
 ## 安装
 
-要求：DeepSeek Harness `>=0.1.5-rc.1`（**已适配最新桌面端 `0.2.0-rc.2`**），且已启用 pnpm。
+要求：DeepSeek Harness `>=0.1.5-rc.1`（**已适配最新桌面端/命令行 `0.4.0-rc.1`**），且已启用 pnpm。
 
 > 前置准备（一次性）：`dsh plugin` 底层调用 pnpm。若 `pnpm --version` 提示找不到命令，在管理员终端执行 `corepack enable` 启用（Node 自带 corepack），然后新开一个终端即可。
 
@@ -119,6 +121,22 @@ dsh plugin --profile web remove dsh-mermaid-renderer       # 命令行网页端
 > 注：插件的 bundle 位于启动清单的 `application` 预加载批次，与 `dsh.client.immediately` 无关——
 > 后者决定"何时执行"，不是"何时下载"。详见 `CHANGELOG.md` 的对应小节与设计权衡记录。
 
+## 测试
+
+改动插件后按顺序跑：
+
+```bash
+node scripts/build-client.mjs             # 改过 lib/client.src.js 或 .vendor 后重建
+node scripts/build-client.mjs --check     # 生成物是否与模板+引擎一致
+node scripts/test-inline-engine.mjs       # INLINE_ENGINE() 能否返回可用引擎
+node scripts/run-browser-tests.mjs        # 两个真实浏览器回归页（需本机 Chrome/Edge，可用 CHROME_PATH 指定）
+```
+
+浏览器回归页：
+
+- `scripts/test-render-cleanup.html` —— 错误卡片、重试、`document.body` 无残留、并发渲染隔离；
+- `scripts/test-offline-engine.html` —— CSP 阻断 jsDelivr / unpkg 后验证内联引擎渲染。
+
 ## 分享 / 发布到社区
 
 发布以 GitHub 为主（`main` 分支 + 版本 tag + Release）。仓库内附有一键发布脚本，
@@ -165,7 +183,10 @@ lib/client.js             生成物，含内联引擎（勿手改）
 lib/index.js              宿主半（空 apply）
 .vendor/mermaid.min.js    内联用的引擎（已提交，构建可离线复现）
 scripts/build-client.mjs  构建：模板 + 引擎 → lib/client.js
-scripts/test-inline-engine.mjs  验证内联引擎可用
+scripts/test-inline-engine.mjs  验证 INLINE_ENGINE() 返回可用引擎
+scripts/test-render-cleanup.html  浏览器回归：错误清理/重试/并发
+scripts/test-offline-engine.html  浏览器回归：CDN 被阻断时的内联引擎
+scripts/run-browser-tests.mjs  无头 Chrome/Edge 跑上面两个回归页
 scripts/publish-github-release.mjs  一键发布 Release（说明取自 CHANGELOG）
 cordis.patch.yml          bundle 补丁
 CHANGELOG.md              版本与宿主兼容性对照表

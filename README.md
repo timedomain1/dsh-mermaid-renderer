@@ -26,8 +26,10 @@ identical client-plugin contract (verified against `dsh-client-modules` / `dsh-c
 
 | Host | Version (tested) | profile name |
 |---|---|---|
-| CLI `dsh web` | `0.1.5-rc.1` | `web` |
-| **Official desktop app (latest)** | **`0.2.0-rc.2`** | `desktop` |
+| CLI `dsh web` | `0.4.0-rc.1` | `web` |
+| **Official desktop app (latest)** | **`0.4.0-rc.1`** (app 0.4.0.0) | `desktop` |
+
+> 1.3.1 was verified on `0.4.0-rc.1`; `0.1.5-rc.1` / `0.2.0-rc.2` passed on 1.3.0 but were not re-tested for 1.3.1.
 
 > The two hosts read **separate profiles**, so enabling both means installing twice — the code itself is shared.
 > ⚠️ How a source edit propagates **differs**: the desktop app links to the source (restart is enough), while
@@ -35,7 +37,7 @@ identical client-plugin contract (verified against `dsh-client-modules` / `dsh-c
 
 ## Install
 
-Requires DeepSeek Harness `>=0.1.5-rc.1` (**supports the latest desktop app, `0.2.0-rc.2`**) with pnpm enabled.
+Requires DeepSeek Harness `>=0.1.5-rc.1` (**supports the latest desktop app / CLI, `0.4.0-rc.1`**) with pnpm enabled.
 
 > One-time prerequisite: `dsh plugin` shells out to pnpm. If `pnpm --version` fails, run `corepack enable` in an admin terminal (Node ships corepack), then open a new terminal.
 
@@ -122,6 +124,22 @@ never crosses the network at all.
 > `dsh.client.immediately` — that flag governs *when the factory executes*, not *when the bytes are fetched*.
 > See the corresponding section in `CHANGELOG.md`.
 
+## Testing
+
+After changing the plugin, run in order:
+
+```bash
+node scripts/build-client.mjs             # rebuild after editing lib/client.src.js or .vendor
+node scripts/build-client.mjs --check     # generated bundle matches template + engine
+node scripts/test-inline-engine.mjs       # INLINE_ENGINE() returns a usable engine
+node scripts/run-browser-tests.mjs        # two real-browser regression pages (needs local Chrome/Edge; set CHROME_PATH if needed)
+```
+
+Browser regression pages:
+
+- `scripts/test-render-cleanup.html` — error card, retry, no `document.body` leftovers, concurrent render isolation;
+- `scripts/test-offline-engine.html` — inline engine renders while jsDelivr / unpkg are blocked by CSP.
+
 ## Share / publish to the community
 
 Distribution is GitHub-first (`main` branch + version tags + Releases). A publish script is included, and it
@@ -172,7 +190,10 @@ lib/client.js             generated, contains the inlined engine (do not edit)
 lib/index.js              host half (empty apply)
 .vendor/mermaid.min.js    the inlined engine (committed, so builds work offline)
 scripts/build-client.mjs  build: template + engine → lib/client.js
-scripts/test-inline-engine.mjs  verify the inlined engine initializes
+scripts/test-inline-engine.mjs  verify INLINE_ENGINE() returns a usable engine
+scripts/test-render-cleanup.html  browser regression: error cleanup / retry / concurrency
+scripts/test-offline-engine.html  browser regression: inline engine with CDN blocked
+scripts/run-browser-tests.mjs  run both browser pages in headless Chrome/Edge
 scripts/publish-github-release.mjs  publish a Release (notes come from CHANGELOG)
 cordis.patch.yml          bundle patch
 CHANGELOG.md              versions and the host-compatibility table

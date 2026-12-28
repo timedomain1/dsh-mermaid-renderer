@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Open in Chromium after building lib/client.js. Only the local client bundle may load. -->
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'; connect-src 'none'">
+<title>Mermaid offline engine regression</title>
+<p id="result" role="status">Running…</p>
+<pre class="language-mermaid">flowchart TD
+  A[Offline] --> B[Rendered]</pre>
+<script>
+  const blockedHosts = new Set();
+  document.addEventListener("securitypolicyviolation", event => {
+    if (event.effectiveDirective.startsWith("script-src") && event.blockedURI.startsWith("https://")) {
+      blockedHosts.add(new URL(event.blockedURI).hostname);
+    }
+  });
+  let plugin;
+  window.__ModuleLoader__ = { load: ({ factory }) => { plugin = factory(); } };
+</script>
+<script src="../lib/client.js"></script>
+<script>
+  let dispose;
+  plugin.apply({ effect: effect => { dispose = effect(); } });
+  const result = document.querySelector("#result");
+  const deadline = Date.now() + 5000;
+  const poll = setInterval(() => {
+    const svg = document.querySelector(".dsh-mermaid-svg svg");
+    const error = document.querySelector(".dsh-mermaid-err");
+    if (!svg && !error && Date.now() < deadline) return;
+
+    clearInterval(poll);
+    if (!blockedHosts.has("cdn.jsdelivr.net") || !blockedHosts.has("unpkg.com")) {
+      result.textContent = "FAIL Both CDN script requests must be blocked";
+    } else if (error) {
+      result.textContent = "FAIL " + error.textContent;
+    } else if (!window.__DSH_MERMAID__.loaded() || !svg?.textContent.includes("Rendered") || svg.getBBox().height <= 0) {
+      result.textContent = "FAIL The inline engine did not produce a visible flowchart";
+    } else {
+      result.textContent = "PASS";
+    }
+    dispose();
+  }, 20);
+</script>

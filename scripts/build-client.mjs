@@ -6,8 +6,7 @@
  * plugin (`client.js`), and the manifest has no field for extra files, so a
  * second lazily-fetched file is not possible.
  *
- * The engine is spliced in as a function BODY (not as a string), so backticks,
- * template literals and quotes inside mermaid.min.js need no escaping.
+ * The engine is spliced in as a function body so its JavaScript needs no escaping.
  *
  * Layout:
  *   lib/client.src.js         hand-editable template, contains the placeholder
@@ -32,6 +31,7 @@ const OUTPUT = join(ROOT, 'lib', 'client.js');
 const START = '//#region INLINE_ENGINE';
 const END = '//#endregion INLINE_ENGINE';
 const PLACEHOLDER = /function INLINE_ENGINE\(\) \{\}/;
+const ENGINE_EXPORT = /(^|\n)globalThis\["mermaid"\] = globalThis\.([A-Za-z_$][\w$]*)\["mermaid"\]\.default;(\s*)$/;
 
 const checkOnly = process.argv.includes('--check');
 
@@ -60,29 +60,30 @@ if (endAt < 0) {
 const head = template.slice(0, startAt);
 const tail = template.slice(endAt);
 
-// The engine becomes the function body. `globalThis.mermaid` is what the engine
-// itself assigns at its end, so no wrapper beyond the function is needed.
+// The classic script's top-level var becomes local inside INLINE_ENGINE.
+// Return that local export in place of the script's global assignment.
+const engineBody = engine.replace(ENGINE_EXPORT, '$1return $2["mermaid"].default;$3');
+if (engineBody === engine) {
+  console.error('引擎末尾的 Mermaid 导出格式已变更，请更新内联构建逻辑');
+  process.exit(1);
+}
+
 const block = [
   START,
   '\t\t/**',
   '\t\t * 内联 Mermaid 引擎 —— 由 scripts/build-client.mjs 从 .vendor/mermaid.min.js 嵌入。',
   '\t\t * 不要手改本区块：改 .vendor 或模板后重新运行构建脚本。',
   '\t\t */',
-  `\t\tfunction INLINE_ENGINE() {\n${engine}\n\t\t}`,
+  `\t\tfunction INLINE_ENGINE() {\n${engineBody}\n\t\t}`,
   '',
 ].join('\n');
 
-let output = head + block + tail;
+const output = head + block + tail;
 
 // The generated file must not carry the template's placeholder any more.
-if (PLACEHOLDER.test(output.replace(engine, ''))) {
+if (PLACEHOLDER.test(output.replace(engineBody, ''))) {
   console.error('嵌入后仍检测到占位函数，构建中止');
   process.exit(1);
-}
-
-// Sanity: the engine assigns the global the loader reads.
-if (!output.includes('globalThis["mermaid"]')) {
-  console.warn('⚠️ 引擎末尾未见 globalThis["mermaid"] 赋值，请确认版本兼容');
 }
 
 const sha = (text) => createHash('sha256').update(text).digest('hex');

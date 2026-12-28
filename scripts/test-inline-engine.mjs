@@ -1,15 +1,8 @@
 /**
  * Prove the inline engine in the built bundle actually initializes.
  *
- * Extraction strategy: rather than brace-matching 3.4 MB of minified code
- * (regex-vs-division is undecidable without a real parser), split the bundle on
- * the engine's own last statement — `globalThis["mermaid"] = …` — which is
- * asserted to exist at build time. Everything from the INLINE_ENGINE region
- * marker to that statement is the engine.
- *
- * The engine body is then executed in a sandbox whose `window` IS `globalThis`,
- * because that final statement assigns to `globalThis`. Success = the global
- * `mermaid` appears and `initialize()` runs.
+ * Extract and invoke the generated INLINE_ENGINE function with browser stubs.
+ * Keeping the function boundary matches how the client boots the offline engine.
  *
  * Usage: node scripts/test-inline-engine.mjs
  */
@@ -23,23 +16,18 @@ const source = readFileSync(CLIENT, 'utf8');
 
 const REGION = '//#region INLINE_ENGINE';
 const OPENER = 'function INLINE_ENGINE() {';
-const ANCHOR = 'globalThis["mermaid"]';
+const END = '//#endregion INLINE_ENGINE';
 
 const regionAt = source.indexOf(REGION);
 const openAt = regionAt < 0 ? -1 : source.indexOf(OPENER, regionAt);
-const anchorAt = source.indexOf(ANCHOR, openAt);
-if (regionAt < 0 || openAt < 0 || anchorAt < 0) {
-  console.error(`切分锚点缺失：region=${regionAt} opener=${openAt} anchor=${anchorAt}`);
+const endAt = openAt < 0 ? -1 : source.indexOf(END, openAt);
+if (endAt < 0) {
+  console.error('缺少完整的 INLINE_ENGINE 区块');
   process.exit(1);
 }
 
-// Engine text = function body up to and including the final assignment line.
-const afterOpener = openAt + OPENER.length;
-const lineEnd = source.indexOf('\n', anchorAt);
-const body = source.slice(afterOpener, lineEnd < 0 ? anchorAt + ANCHOR.length + 8 : lineEnd);
-
-console.log(`引擎函数体长度 : ${(Buffer.byteLength(body) / 1048576).toFixed(2)} MB`);
-console.log(`末尾 90 字符   : ${body.trimEnd().slice(-90)}`);
+const inlineFunction = source.slice(openAt, endAt).trimEnd();
+console.log(`内联引擎函数长度 : ${(Buffer.byteLength(inlineFunction) / 1048576).toFixed(2)} MB`);
 
 // ---- minimal browser sandbox; window IS globalThis ----
 // Some globals (navigator, location) are getter-only accessors in modern Node,
@@ -89,27 +77,14 @@ define('DOMParser', class DOMParser {
 
 console.log('\n执行引擎…');
 try {
-  // The engine declares its namespace with a top-level `var`, and its last
-  // statement reads that var back off `globalThis`. `new Function` would make
-  // the var function-local and break that read, so evaluate in the true global
-  // scope with runInThisContext — exactly how a classic <script> behaves.
   const vm = await import('node:vm');
-  vm.runInThisContext(body, { filename: 'inline-mermaid-engine.js' });
-  const engine = g.mermaid;
-  if (engine === undefined || engine === null) {
-    console.error('❌ 引擎执行完毕但未挂载 globalThis.mermaid');
+  const engine = vm.runInThisContext(`(${inlineFunction})()`, { filename: 'inline-mermaid-engine.js' });
+  if (typeof engine?.initialize !== 'function' || typeof engine.render !== 'function') {
+    console.error('❌ INLINE_ENGINE() 未返回可用的 Mermaid 引擎');
     process.exit(1);
   }
-  console.log('✅ 已挂载 globalThis.mermaid');
-  console.log(`   initialize : ${typeof engine.initialize === 'function' ? '函数 ✅' : '缺失 ❌'}`);
-  console.log(`   render     : ${typeof engine.render === 'function' ? '函数 ✅' : '缺失 ❌'}`);
-  const version = engine.version ?? engine.mermaidVersion;
-  console.log(`   版本自述   : ${version ?? '(未暴露)'}`);
-  if (typeof engine.initialize === 'function') {
-    engine.initialize({ startOnLoad: false, securityLevel: 'strict' });
-    console.log('✅ engine.initialize() 调用成功（与插件离线路径一致）');
-  }
-  if (typeof engine.render !== 'function') process.exit(1);
+  engine.initialize({ startOnLoad: false, securityLevel: 'strict' });
+  console.log('✅ INLINE_ENGINE() 返回 Mermaid，engine.initialize() 调用成功');
 } catch (error) {
   console.error(`❌ 引擎执行抛错: ${error.message}`);
   const frame = String(error.stack ?? '').split('\n')[1] ?? '';

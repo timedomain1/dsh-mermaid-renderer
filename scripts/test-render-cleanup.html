@@ -1,0 +1,127 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Open in a browser after building lib/client.js. Load the vendored Mermaid through a local mirror. -->
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'">
+<title>Mermaid render cleanup regression</title>
+<p id="result" role="status">Running…</p>
+<main id="fixtures"></main>
+<div id="ddsh-mermaid-unrelated" hidden></div>
+<script>
+  let plugin;
+  window.__ModuleLoader__ = { load: ({ factory }) => { plugin = factory(); } };
+  window.__DSH_MERMAID_URL__ = new URL("../.vendor/mermaid.min.js", location.href).href;
+</script>
+<script src="../lib/client.js"></script>
+<script>
+  const result = document.querySelector("#result");
+  const fixtures = document.querySelector("#fixtures");
+  const invalid = "flowchart TD\n  A -->";
+
+  function assert(condition, message) {
+    if (!condition) throw new Error(message);
+  }
+
+  async function until(find, message) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const value = find();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error(message);
+  }
+
+  function addDiagram(id, text) {
+    const slot = document.createElement("section");
+    slot.id = id;
+    const pre = document.createElement("pre");
+    pre.className = "language-mermaid";
+    pre.textContent = text;
+    slot.append(pre);
+    fixtures.append(slot);
+    return slot;
+  }
+
+  const errorNote = slot => slot.querySelector(".dsh-mermaid-err");
+  const renderedSvg = slot => slot.querySelector(".dsh-mermaid-svg svg");
+
+  async function test() {
+    const bodyChildren = Array.from(document.body.children);
+    function assertBodyClean() {
+      const current = Array.from(document.body.children);
+      assert(current.length === bodyChildren.length && current.every((node, i) => node === bodyChildren[i]),
+        "Rendering left an extra body child or removed an unrelated element");
+    }
+
+    const broken = addDiagram("broken", invalid);
+    const good = addDiagram("good", "flowchart TD\n  A[Ready] --> B[Done]");
+    let dispose;
+    try {
+      plugin.apply({ effect: effect => { dispose = effect(); } });
+      const note = await until(() => errorNote(broken), "Invalid syntax did not show the card error");
+      const goodSvg = await until(() => renderedSvg(good), "Valid diagram did not render");
+      assert(note.textContent.includes("Mermaid 渲染失败"), "The card lost the error message");
+      assert(goodSvg.getBoundingClientRect().height > 0, "Valid diagram has no layout");
+      assertBodyClean();
+
+      const retry = note.querySelector("button");
+      assert(retry?.textContent === "重试", "The card lost the retry button");
+      retry.click();
+      await until(() => errorNote(broken) !== note && errorNote(broken), "Retry did not render again");
+      assertBodyClean();
+
+      // Hold an actual Mermaid render while another card fails and cleans up.
+      const engine = window.mermaid;
+      const render = engine.render;
+      const delayedText = "flowchart TD\n  A[Pending] --> B[Finished]";
+      let pendingContainer;
+      let pendingElement;
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      engine.render = async function (id, text, container) {
+        if (text === delayedText) {
+          assert(container?.isConnected, "Mermaid needs a connected measurement container");
+          pendingContainer = container;
+          pendingElement = document.createElement("div");
+          pendingElement.id = "d" + id;
+          pendingContainer.append(pendingElement);
+          await gate;
+        }
+        return render.call(this, id, text, container);
+      };
+      try {
+        const delayed = addDiagram("delayed", delayedText);
+        await until(() => pendingContainer, "The delayed diagram never received its own container");
+        const failed = addDiagram("failed-during-render", invalid);
+        await until(() => errorNote(failed), "The second invalid diagram did not fail");
+        assert(pendingContainer.isConnected, "Failure removed another render's container");
+        assert(pendingContainer.contains(pendingElement), "Failure removed another render's temporary DOM");
+        assert(renderedSvg(good) === goodSvg, "Failure replaced the already rendered diagram");
+        assert(Array.from(document.body.children).filter(node => !bodyChildren.includes(node)).length === 1,
+          "Failure left a temporary element while another render was pending");
+
+        release();
+        await until(() => renderedSvg(delayed), "The pending diagram did not finish");
+        assert(!pendingContainer.isConnected, "Successful render left its temporary container");
+        assertBodyClean();
+      } finally {
+        release();
+        engine.render = render;
+      }
+
+      broken.querySelector("pre").textContent = "flowchart TD\n  A[Fixed] --> B[Done]";
+      await until(() => renderedSvg(broken), "The corrected diagram did not render");
+      assert(!errorNote(broken), "The corrected diagram still shows an error");
+      assertBodyClean();
+    } finally {
+      dispose?.();
+    }
+  }
+
+  test().then(() => {
+    result.textContent = "PASS";
+  }).catch(error => {
+    result.textContent = "FAIL " + error.message;
+    console.error(error);
+  });
+</script>

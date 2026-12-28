@@ -7,6 +7,7 @@
 
 | 插件版本 | 命令行 `dsh web` | 官方桌面端 | 备注 |
 |---|---|---|---|
+| 1.3.1 | 0.4.0-rc.1 ✅ | 0.4.0-rc.1 ✅ | 修复渲染失败残留 SVG、离线内联引擎启动；修复见 Issue #1 |
 | 1.3.0 | 0.1.5-rc.1 ✅ | 0.2.0-rc.2 ✅ | 内联引擎离线兜底 + 加载超时 |
 | 1.2.2 | 0.1.5-rc.1 ✅ | 0.2.0-rc.2 ✅ | 双宿主元数据与清理修复 |
 | 1.2.1 | 0.1.5-rc.1 ✅ | 未验证 | 流式输出重复渲染修复 |
@@ -32,6 +33,38 @@
 > 分工：**Releases = 发版公告，CHANGELOG = 完整档案**。
 > 若将来确实需要重新分发某个旧版本，再对那个 tag 单独执行
 > `node scripts/publish-github-release.mjs <tag>` 即可（脚本会从本文件对应小节取说明）。
+
+---
+
+## [1.3.1] - 2026-12-28
+
+修复 [Issue #1](https://github.com/timedomain1/dsh-mermaid-renderer/issues/1) 报告的两个问题。
+
+### 修复
+
+- **渲染失败时错误占位 SVG 残留在页面底部**：Mermaid 的 `render()` 失败时会把错误 SVG 直接挂到
+  `document.body`，卡片重试、并发渲染时这些占位元素会在页面底部累积。
+  现在每次渲染都使用独立的临时容器（`position:fixed; inset:0; visibility:hidden`，并保留布局供 Mermaid 测量），
+  传入 `mermaid.render(id, text, container)`，并在 `finally` 中移除该容器。
+  错误提示、重试按钮和并发图表互不干扰。
+
+- **外部 CDN 不可用时内联引擎启动失败**：`INLINE_ENGINE()` 内的 `var __esbuild_esm_mermaid_nm` 在函数作用域中，
+  原实现函数末尾的 `globalThis.__esbuild_esm_mermaid_nm[...]` 读不到它，离线路径因此抛错。
+  构建脚本现在把引擎末尾的全局赋值改写成 `return __esbuild_esm_mermaid_nm["mermaid"].default;`，
+  `loadInlineEngine()` 直接使用 `INLINE_ENGINE()` 的返回值，不再依赖 `window.mermaid`。
+
+### 测试
+
+- 新增 `scripts/test-render-cleanup.html`：真实浏览器中验证错误卡片、重试、`document.body` 无残留、
+  并发渲染期间互不干扰；新增 `scripts/test-offline-engine.html`：CSP 阻断 jsDelivr / unpkg 后验证内联引擎可渲染。
+- `scripts/test-inline-engine.mjs` 改为提取并调用生成的 `INLINE_ENGINE()` 函数（与客户端实际调用路径一致），
+  不再在全局作用域执行函数体（原测试因此漏掉了离线启动缺陷）。
+- 新增 `scripts/run-browser-tests.mjs`：本地 HTTP 服务 + 无头 Chrome/Edge 运行上述两个页面，输出 PASS/FAIL。
+- 在真实 DSH `0.4.0-rc.1` Web 界面（无头 Chrome）验证：正常渲染、错误 SVG 清理、重试、并发隔离、
+  阻断 CDN 后的离线内联渲染全部通过；普通浏览器另行验证两个回归页全部 PASS。
+- 兼容性：`0.4.0-rc.1` 实测通过（命令行 web 与官方桌面端宿主）；`0.1.5-rc.1` / `0.2.0-rc.2` 未复测（1.3.0 时通过）。
+
+> 说明：本修复随包发布，用户正常安装/升级到 1.3.1 即包含，无需额外补丁。
 
 ---
 
